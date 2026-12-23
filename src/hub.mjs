@@ -103,8 +103,8 @@ async function after(ep, pj, id, res) {
   try {
     if (id === 'douyin') {
       const up = await douyinUpload(res.tabId).catch(() => 'unknown');
-      if (up === 'failed') { setTask(ep.id, id, 'failed', '视频上传失败（页面显示「上传失败」），没有发出去。关掉这个标签页，再用 hub run --only douyin 重跑'); await notify(`❌ ${ep.name}\n抖音视频上传失败，没有发出去，请重跑抖音`); return; }
-      if (up !== 'done') { setTask(ep.id, id, 'awaiting_user', up === 'uploading' ? '视频还在上传，传完再核对后点发布' : '没读到视频上传状态，先确认视频传完了再点发布'); return; }
+      if (up === 'failed') { setTask(ep.id, id, 'failed', '视频上传失败（页面显示「上传失败」），没有发出去。关掉这个标签页，再用 hub run <工程目录> --only douyin 重跑'); await notify(`❌ ${ep.name}\n抖音视频上传失败，没有发出去，请重跑抖音`); return; }
+      if (up !== 'done') { setTask(ep.id, id, 'awaiting_user', up === 'uploading' ? '视频等了 1 小时还在上传，传完再核对后点发布' : '没读到视频上传状态，先确认视频传完了再点发布'); return; }
       const got = await douyinTopics(res.tabId).catch(() => []);
       if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', `话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`); return; }
     }

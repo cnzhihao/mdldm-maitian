@@ -120,7 +120,15 @@ export const douyinTopics = (tabId) => evaluate(tabId, `[...new Set([...document
 // 抖音：视频到底传上去没有。发布助手 0.7.1 只看「上传过程中」消失就算传完，上传失败时也会停在「待你发布」
 // （2026-12-22 OPC 口播第 3、5 期：页面写着「上传失败，重新上传」，麦田照样提示去点发布）
 export const douyinUploadState = (text) => /上传失败/.test(text) ? 'failed' : /上传过程中/.test(text) ? 'uploading' : 'done';
-export const douyinUpload = async (tabId) => douyinUploadState(await evaluate(tabId, `document.body.innerText`));
+// 发布助手报「待你发布」时上传进度常常还没出现（第 2–5 期都是 5 毫秒内从「上传中」跳到「待你发布」），
+// 所以先等一会儿再读，进度条在就一直等到传完或失败（最多 1 小时）
+export async function douyinUpload(tabId, { first = 15000, every = 15000, max = 3600e3, text = () => evaluate(tabId, `document.body.innerText`) } = {}) {
+  await sleep(first);
+  const read = async () => douyinUploadState(await text());
+  let st = await read();
+  for (let waited = 0; st === 'uploading' && waited < max; waited += every) { await sleep(every); st = await read(); }
+  return st;
+}
 
 // Instagram：左侧栏头像 → 用户名
 const IG_USER = `(()=>{const i=[...document.querySelectorAll('a[href] img[alt]')].find(i=>/的头像|profile picture/i.test(i.alt)&&i.getBoundingClientRect().x<150);return i?i.closest('a').getAttribute('href').replace(/\\//g,''):null})()`;
