@@ -71,11 +71,16 @@ export async function ytRows(title) {
   return withTab('https://studio.youtube.com/', async (id) => {
     const url = await evaluate(id, `location.href`);
     const m = url.match(/channel\/([^/?]+)/); if (!m) return null;
-    await evaluate(id, `(location.href='https://studio.youtube.com/channel/${m[1]}/videos/upload',1)`);
-    // Studio 列表加载很慢：等到出现行（最多 60 秒），否则会误读成 0 条（2026-11-12 第 37 期）
-    for (let i = 0; i < 12; i++) { await sleep(5000); if (await evaluate(id, `document.querySelectorAll('ytcp-video-row').length`).catch(() => 0)) break; }
-    // 只取状态和日期，不要简介
-    return evaluate(id, `[...document.querySelectorAll('ytcp-video-row')].filter(r=>r.innerText.includes(${JSON.stringify(title)})).map(r=>{const t=r.innerText.replace(/\\s+/g,' ');const st=(t.match(/已安排|定时|首播|公开|不公开|私享|草稿|待处理/g)||[]).join('/');const d=(t.match(/\\d{4}年\\d+月\\d+日/)||[''])[0];const a=r.querySelector('a[href*="/video/"]');return (st||'状态未知')+(d?' '+d:'')+(a?' https://youtu.be/'+a.href.split('/video/')[1].split('/')[0]:'')})`);
+    // 3 分钟以内的竖屏会被当成 Shorts，只出现在「Shorts」标签页（2026-12-22 OPC 口播第 3 期），两个标签都要看，否则查重和取链接都看不到
+    const rows = [];
+    for (const [tab, waits] of [['upload', 12], ['short', 4]]) {
+      await evaluate(id, `(location.href='https://studio.youtube.com/channel/${m[1]}/videos/${tab}',1)`);
+      // Studio 列表加载很慢：等到出现行（视频页最多 60 秒），否则会误读成 0 条（2026-11-12 第 37 期）
+      for (let i = 0; i < waits; i++) { await sleep(5000); if (await evaluate(id, `document.querySelectorAll('ytcp-video-row').length`).catch(() => 0)) break; }
+      // 只取状态和日期，不要简介
+      rows.push(...await evaluate(id, `[...document.querySelectorAll('ytcp-video-row')].filter(r=>r.innerText.includes(${JSON.stringify(title)})).map(r=>{const t=r.innerText.replace(/\\s+/g,' ');const st=(t.match(/已安排|定时|首播|公开|不公开|私享|草稿|待处理/g)||[]).join('/');const d=(t.match(/\\d{4}年\\d+月\\d+日/)||[''])[0];const a=r.querySelector('a[href*="/video/"]');return (st||'状态未知')+(d?' '+d:'')+(a?' https://youtu.be/'+a.href.split('/video/')[1].split('/')[0]:'')})`));
+    }
+    return rows;
   }, { wait: 9000 });
 }
 
