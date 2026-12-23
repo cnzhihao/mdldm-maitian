@@ -8,7 +8,20 @@ const firstLine = (t) => t.split('\n')[0].trim();
 const X_ME = `((document.querySelector('a[data-testid=AppTabBar_Profile_Link]')||document.querySelector('nav a[aria-label=Profile]')||{}).href||'')`;
 const X_POST = (first) => `(()=>{const k=${JSON.stringify(first)};const a=[...document.querySelectorAll('article')].find(a=>((a.querySelector('[data-testid=tweetText]')||a.querySelector('[lang]')||{}).innerText||'').trim().startsWith(k));if(!a)return null;const t=a.querySelector('time');if(t&&t.parentElement.href)return t.parentElement.href;const l=[...a.querySelectorAll('a[href*="/status/"]')].find(l=>/\\/status\\/\\d+$/.test(l.getAttribute('href')));return l?l.href:null})()`;
 const X_BOX = `(document.querySelector('[data-testid=tweetTextarea_0]')||document.querySelector('[role=dialog] textarea'))`;
-const X_BTN = `(document.querySelector('[data-testid=tweetButton]')||[...document.querySelectorAll('[role=dialog] button')].filter(b=>!b.getAttribute('aria-label')&&/^(Post|Schedule)(\\s|$)/.test(b.innerText.trim())).pop())`;
+const X_BTN = `(document.querySelector('[data-testid=tweetButton]')||[...document.querySelectorAll('[role=dialog] button')].filter(b=>!b.getAttribute('aria-label')&&/^(Post|Schedule|发帖|安排表)(\\s|$)/.test(b.innerText.trim())).pop())`;
+
+// X 定时文字：英文「Will send on Sat, Dec 26, 2026 at 8:00 PM」，中文「将于 2026年12月26日周六 下午8:00 发布」（2026-12 起中文、12 小时制）
+const X_WHEN = /(Will send on|将于)[^\n]*/;
+export function xScheduleOk(line, scheduleIso) {
+  const d = new Date(Date.parse(scheduleIso) + 8 * 3600e3), H = d.getUTCHours(), MM = String(d.getUTCMinutes()).padStart(2, '0');
+  const tz = { timeZone: 'Asia/Shanghai' };
+  const enDay = new Intl.DateTimeFormat('en-US', { ...tz, month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(scheduleIso));
+  const enHm = new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(scheduleIso));
+  if (line.includes(enDay) && line.includes(enHm)) return true;
+  const zhDay = `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
+  const zhHm = [`${H < 12 ? '上午' : '下午'}${H % 12 || 12}:${MM}`, `${String(H).padStart(2, '0')}:${MM}`];
+  return line.includes(zhDay) && zhHm.some(h => new RegExp(`(^|[^\\d])${h}(?!\\d)`).test(line));
+}
 
 // X：定时列表和个人主页里有没有这条
 export async function xExisting(text) {
@@ -16,7 +29,7 @@ export async function xExisting(text) {
   const scheduled = await withTab('https://x.com/compose/post/unsent/scheduled', async (id) => {
     let t = '';
     for (let i = 0; i < 10 && !t; i++) { await sleep(3000); t = await evaluate(id, `(document.querySelector('[role=dialog]')||{innerText:''}).innerText`); }
-    return { has: t.includes(first), when: (t.match(/Will send on[^\n]*/) || [''])[0] };
+    return { has: t.includes(first), when: (t.match(X_WHEN) || [''])[0] };
   }, { wait: 2000 });
   if (scheduled.has) return { state: 'scheduled', detail: scheduled.when };
   const posted = await withTab('https://x.com/home', async (id) => {
@@ -41,13 +54,10 @@ export async function xSubmit(tabId, text, scheduleIso) {
   const got = await evaluate(tabId, `(()=>{const b=${BOX};return b.value!=null?b.value:b.innerText})()`);
   if (got.replace(/\s+/g, '') !== text.replace(/\s+/g, '')) return { ok: false, reason: 'X 发帖框里的文案和 publish.json 不一致' };
   if (scheduleIso) {
-    const d = new Date(scheduleIso), tz = { timeZone: 'Asia/Shanghai' };
-    const day = new Intl.DateTimeFormat('en-US', { ...tz, month: 'short', day: 'numeric', year: 'numeric' }).format(d);
-    const hm = new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
-    const sched = await evaluate(tabId, `(document.body.innerText.match(/Will send on[^\\n]*/)||[''])[0]`);
-    if (!sched.includes(day) || !sched.includes(hm)) return { ok: false, reason: `X 定时不对：页面是「${sched || '没设'}」，应该是 ${day} ${hm}` };
+    const sched = await evaluate(tabId, `(document.body.innerText.match(${X_WHEN})||[''])[0]`);
+    if (!xScheduleOk(sched, scheduleIso)) return { ok: false, reason: `X 定时不对：页面是「${sched || '没设'}」，应该是北京时间 ${scheduleIso.slice(0, 16).replace('T', ' ')}` };
     const label = await evaluate(tabId, `${BTN}.innerText.trim()`);
-    if (!/(^|\s)Schedule$/.test(label)) return { ok: false, reason: `X 按钮是「${label}」不是 Schedule，没点` };
+    if (!/(^|\s)(Schedule|安排表)$/.test(label)) return { ok: false, reason: `X 按钮是「${label}」不是 Schedule / 安排表，没点` };
   }
   await evaluate(tabId, `${BTN}.click()`);
   await sleep(6000);
@@ -229,14 +239,66 @@ export async function threadsExisting(text) {
   }, { wait: 6000 });
 }
 
-// Threads：核对正文和视频，点一次「发布」，等发出来再去主页拿链接。有定时的不点（网页定时麦田不自动设）
+// Threads：核对正文和视频。没有定时就点一次「发布」，等发出来再去主页拿链接；有定时先设好、回读对上，再点「预设发布时间」
+// Threads 发帖窗口里定时后的提示：「发布时间：12月30日周三GMT+8 20:00」，一周内的日期只写「星期日GMT+8 20:00」
+export function threadsWhenOk(line, scheduleIso, now = Date.now()) {
+  const d = new Date(Date.parse(scheduleIso) + 8 * 3600e3);
+  const hm = `GMT+8 ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  if (!line.includes(hm)) return false;
+  if (line.includes(`${d.getUTCMonth() + 1}月${d.getUTCDate()}日`)) return true;
+  const days = (Date.parse(scheduleIso) - now) / 86400e3;
+  return days > 0 && days < 7 && line.includes(`星期${'日一二三四五六'[d.getUTCDay()]}`);
+}
+
+// Threads 网页定时（2026-12 起有）：窗口右上「…」→「预设发布时间...」→ 日历点日期、填时分 →「完成」。
+// 只填写，回读「发布时间：」那一行对得上才算设好
+async function threadsSchedule(tabId, DLG, scheduleIso) {
+  const d = new Date(Date.parse(scheduleIso) + 8 * 3600e3);
+  const label = `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
+  const HH = String(d.getUTCHours()).padStart(2, '0'), MM = String(d.getUTCMinutes()).padStart(2, '0');
+  const CAL = `[...document.querySelectorAll('[role=grid]')].find(g=>g.getClientRects().length&&/选择日期|Select date/i.test(g.getAttribute('aria-label')||''))`;
+  if (!await evaluate(tabId, `!!(${CAL})`)) {
+    await evaluate(tabId, `(()=>{const m=(${DLG}).querySelector('[aria-label=更多],[aria-label=More]');if(!m)return false;(m.closest('[role=button]')||m).click();return true})()`);
+    await sleep(1200);
+    await evaluate(tabId, `(()=>{const it=[...document.querySelectorAll('[role=menuitem]')].find(e=>/预设发布时间|Schedule/i.test(e.innerText));if(!it)return false;it.click();return true})()`);
+    for (let i = 0; i < 20 && !await evaluate(tabId, `!!(${CAL})`); i++) await sleep(300);
+    if (!await evaluate(tabId, `!!(${CAL})`)) return { ok: false, reason: 'Threads 没打开「预设发布时间」日历（页面可能改版），请手动设定时再点' };
+  }
+  const CELL = `[...(${CAL}).querySelectorAll('[role=gridcell]')].find(c=>c.innerText.startsWith(${JSON.stringify(label)}))`;
+  for (let i = 0; i < 3 && !await evaluate(tabId, `!!(${CELL})`); i++) { await evaluate(tabId, `(()=>{const b=[...document.querySelectorAll('button[aria-label=下个月],button[aria-label="Next month"]')].find(b=>b.getClientRects().length);b&&b.click();return 1})()`); await sleep(600); }
+  if (!await evaluate(tabId, `(()=>{const c=${CELL};if(!c)return false;(c.querySelector('[role=button]')||c.firstElementChild||c).click();return true})()`)) return { ok: false, reason: `Threads 日历里找不到 ${label}，请手动设定时再点` };
+  await sleep(600);
+  // 时、分两个输入框（React 受控输入：用原生 setter 再发 input 事件）
+  const set = await evaluate(tabId, `(()=>{const ins=[...document.querySelectorAll('input[type=text]')].filter(x=>x.getClientRects().length&&/^\\d{1,2}$/.test(x.value));if(ins.length!==2)return ins.length;const st=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;[${JSON.stringify(HH)},${JSON.stringify(MM)}].forEach((v,i)=>{const x=ins[i];x.focus();st.call(x,v);x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}));x.blur();});return ins.map(x=>x.value).join(':')})()`);
+  if (set !== `${HH}:${MM}`) return { ok: false, reason: `Threads 时间框没填上（${set}），请手动设定时再点` };
+  await evaluate(tabId, `(()=>{const b=[...document.querySelectorAll('[role=button],button')].find(e=>e.getClientRects().length&&/^(完成|Done)$/.test((e.innerText||'').trim())&&!e.querySelector('[role=button]'));b&&b.click();return !!b})()`);
+  await sleep(1500);
+  const line = await evaluate(tabId, `(((${DLG})||{}).innerText||'').split('\\n').find(l=>/发布时间|Scheduled/.test(l))||''`);
+  if (!threadsWhenOk(line, scheduleIso)) return { ok: false, reason: `Threads 定时没设对：页面是「${line || '没设'}」，应该是北京时间 ${HH}:${MM} ${label}，没点` };
+  return { ok: true, line };
+}
+
 export async function threadsSubmit(tabId, text, scheduleIso) {
-  if (scheduleIso) return { ok: false, reason: 'Threads 这期有定时：请在发帖窗口「…」里手动设定时，再点发布' };
   const DLG = `[...document.querySelectorAll('div[role=dialog]')].filter(d=>d.querySelector('[contenteditable=true]')).at(-1)`;
   if (!await evaluate(tabId, `!!(${DLG})`).catch(() => false)) return { ok: false, reason: 'Threads 发帖窗口不见了（页面被关或刷新），要重新填' };
   const norm = (t) => String(t || '').replace(/\s+/g, '');
   if (norm(await evaluate(tabId, `(${DLG}).querySelector('[contenteditable=true]').innerText`)) !== norm(text)) return { ok: false, reason: 'Threads 正文和 publish.json 不一致' };
   if (!await evaluate(tabId, `!!(${DLG}).querySelector('video')`)) return { ok: false, reason: 'Threads 发帖窗口里没有视频' };
+  if (scheduleIso) {
+    // 定时：先设好并回读，按钮必须变成「预设发布时间」才点；任何一步不对都不点，避免立刻发出去（12-22 第 2 期就提前发了）
+    const s = await threadsSchedule(tabId, DLG, scheduleIso);
+    if (!s.ok) return s;
+    const SB = `[...(${DLG}).querySelectorAll('div[role=button],button')].filter(e=>e.getClientRects().length&&/^(预设发布时间|Schedule)$/.test(e.innerText.trim())).at(-1)`;
+    if (!await evaluate(tabId, `!!(${SB})&&(${SB}).getAttribute('aria-disabled')!=='true'`)) return { ok: false, reason: 'Threads 定时设好了，但没找到可点的「预设发布时间」按钮，没点' };
+    await click(tabId, SB);
+    for (let i = 0; i < 20; i++) {
+      await sleep(3000);
+      const err = await evaluate(tabId, `/无法发布|发布失败|出错了|couldn.t post|went wrong/i.test(document.body.innerText)`).catch(() => false);
+      if (err) return { ok: false, reason: 'Threads 页面提示定时失败（没有重试，避免发重；请人工看一眼）' };
+      if (!await evaluate(tabId, `!!(${DLG})`).catch(() => false)) return { ok: true, state: 'scheduled', detail: s.line.replace(/^.*?(发布时间：)/, '$1') };
+    }
+    return { ok: false, reason: 'Threads 点了「预设发布时间」1 分钟窗口还在，请人工看一眼（不要再点第二次）' };
+  }
   const BTN = `[...(${DLG}).querySelectorAll('div[role=button],button')].filter(e=>e.getClientRects().length&&/^(发布|Post)$/.test(e.innerText.trim())).at(-1)`;
   if (!await evaluate(tabId, `!!(${BTN})&&(${BTN}).getAttribute('aria-disabled')!=='true'`)) return { ok: false, reason: 'Threads 找不到可点的「发布」按钮，没点' };
   await click(tabId, BTN);
