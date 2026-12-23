@@ -25,7 +25,7 @@ import { SITE } from './site.mjs';
 import { learnOn, learnUrl, GROUP_URL } from './learn.mjs';
 import { validateProject } from './validate.mjs';
 import { STORE_URL, pluginInfo } from './plugin.mjs';
-import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
+import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, douyinUpload, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 // 出错时附一次交流群和教程入口；每天最多一次，不刷屏（config.learnLinks = false 关掉）
 function helpTip() {
@@ -102,6 +102,9 @@ async function after(ep, pj, id, res) {
   try { if (id !== 'zsz') { const dir = path.join(ep.dir, '发布档案'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${id}.jpg`), await drv.screenshot(res.tabId)); } } catch (e) { log(ep.id, id, 'screenshot-error', e.message); }
   try {
     if (id === 'douyin') {
+      const up = await douyinUpload(res.tabId).catch(() => 'unknown');
+      if (up === 'failed') { setTask(ep.id, id, 'failed', '视频上传失败（页面显示「上传失败」），没有发出去。关掉这个标签页，再用 hub run --only douyin 重跑'); await notify(`❌ ${ep.name}\n抖音视频上传失败，没有发出去，请重跑抖音`); return; }
+      if (up !== 'done') { setTask(ep.id, id, 'awaiting_user', up === 'uploading' ? '视频还在上传，传完再核对后点发布' : '没读到视频上传状态，先确认视频传完了再点发布'); return; }
       const got = await douyinTopics(res.tabId).catch(() => []);
       if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', `话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`); return; }
     }

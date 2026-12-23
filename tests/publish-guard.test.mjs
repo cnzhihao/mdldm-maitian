@@ -48,9 +48,11 @@ function fixture(t) {
     export async function checkLogin(ids) { call('checkLogin', ids); const login = JSON.parse(process.env.TEST_LOGIN || '{}'); return Object.fromEntries(ids.map((id) => [id, login[id] || { ok: true }])); }
     export async function links() { return {}; }
     export async function openForLogin() {}
-    export async function runBatch(project, batch) {
+    export async function runBatch(project, batch, onState) {
       call('runBatch', batch);
       if (process.env.TEST_WAIT) while (!fs.existsSync(process.env.TEST_RELEASE)) await new Promise((r) => setTimeout(r, 15));
+      const filled = JSON.parse(process.env.TEST_FILLED || '[]');
+      for (const id of batch) if (filled.includes(id)) onState({ id, status: '待你发布', tabId: 1, logs: [] });
       return {};
     }
   `);
@@ -69,6 +71,7 @@ function fixture(t) {
     export const threadsExisting = async () => one('threads', null);
     export const zszCourses = async () => one('zsz', []);
     export const douyinTopics = async () => [];
+    export const douyinUpload = async () => spec.douyinUpload || 'done';
     export const xSubmit = async () => ({ ok: false, reason: 'no' });
     export const ytSubmit = async () => ({ ok: false, reason: 'no' });
     export const igSubmit = async () => ({ ok: false, reason: 'no' });
@@ -229,4 +232,24 @@ test('logged-out and redesigned platforms stay out of the batches and the lock i
   // 开跑前查 1 次，补跑最多再查 20 次，还没登录就提示手动补跑
   assert.equal(f.calls().filter((c) => c.name === 'checkLogin').length, 21);
   assert.match(run.out, /20 分钟内还没登录/);
+});
+
+test('抖音视频上传失败时记异常，不提示去点发布', async (t) => {
+  const f = fixture(t);
+  const failed = project(f, { douyin: { title: 'dy', body: 'b', topics: [] } }, 'dy-failed');
+  const r1 = await f.start(['run', failed], { TEST_FILLED: '["douyin"]', TEST_CHECKS: JSON.stringify({ douyinUpload: 'failed' }) }).done;
+  assert.equal(r1.code, 0, r1.err + r1.out);
+  const bad = f.tasks().find((row) => row.platform === 'douyin');
+  assert.equal(bad.state, 'failed');
+  assert.match(bad.detail, /上传失败/);
+
+  const ok = project(f, { douyin: { title: 'dy', body: 'b', topics: [] } }, 'dy-ok');
+  const r2 = await f.start(['run', ok], { TEST_FILLED: '["douyin"]' }).done;
+  assert.equal(r2.code, 0, r2.err + r2.out);
+  const db = new DatabaseSync(f.env.MAITIAN_DB);
+  try {
+    const row = db.prepare("SELECT state, detail FROM tasks WHERE episode_id = 'dy-ok' AND platform = 'douyin'").get();
+    assert.equal(row.state, 'awaiting_user');
+    assert.doesNotMatch(row.detail, /上传/);
+  } finally { db.close(); }
 });

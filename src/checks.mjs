@@ -117,6 +117,11 @@ export async function zszCourses(title) {
 // 编辑器类名会变，整页找 data-mention 节点并去重（2026-11-12 第 37 期旧选择器读成 0/5，实际 5/5）
 export const douyinTopics = (tabId) => evaluate(tabId, `[...new Set([...document.querySelectorAll('[data-mention]')].map(e=>e.innerText.trim()).filter(Boolean))]`);
 
+// 抖音：视频到底传上去没有。发布助手 0.7.1 只看「上传过程中」消失就算传完，上传失败时也会停在「待你发布」
+// （2026-12-22 OPC 口播第 3、5 期：页面写着「上传失败，重新上传」，麦田照样提示去点发布）
+export const douyinUploadState = (text) => /上传失败/.test(text) ? 'failed' : /上传过程中/.test(text) ? 'uploading' : 'done';
+export const douyinUpload = async (tabId) => douyinUploadState(await evaluate(tabId, `document.body.innerText`));
+
 // Instagram：左侧栏头像 → 用户名
 const IG_USER = `(()=>{const i=[...document.querySelectorAll('a[href] img[alt]')].find(i=>/的头像|profile picture/i.test(i.alt)&&i.getBoundingClientRect().x<150);return i?i.closest('a').getAttribute('href').replace(/\\//g,''):null})()`;
 const igHead = (caption) => [...firstLine(caption)].slice(0, 30).join('');
