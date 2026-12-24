@@ -11,6 +11,36 @@ let lib = null;   // 插件的 publish.js / cdp.js（direct 模式下在本进�
 async function load() {
   if (lib) return lib;
   const shim = await import('./chrome-shim.mjs');
+  // 兼容 Threads 英文版弯引号 "What’s new?"（商店版插件 0.7.1 只写了直引号，避免改动 Chrome 扩展目录）
+  const origSend = shim.chrome.debugger.sendCommand.bind(shim.chrome.debugger);
+  shim.chrome.debugger.sendCommand = (target, method, params) => {
+    if (method === 'Runtime.evaluate' && typeof params?.expression === 'string' && params.expression.includes('"What\'s new?"') && !params.expression.includes('"What\u2019s new?"')) {
+      params = { ...params, expression: params.expression.replaceAll('"What\'s new?"', '"What\'s new?","What\u2019s new?"') };
+    }
+    // 兼容抖音作品管理页改版（2026-12）：卡片从 video-card-info 换成 creator-work-card__main，插件 0.7.1 取链接时一直等不到旧卡片
+    if (method === 'Runtime.evaluate' && typeof params?.expression === 'string' && params.expression.includes('[class*=video-card-info]') && !params.expression.includes('creator-work-card__main')) {
+      params = { ...params, expression: params.expression.replaceAll('[class*=video-card-info]', '[class*=video-card-info],[class*=creator-work-card__main]') };
+    }
+    // 兼容 Instagram 侧栏改版（2026-12）：「新帖子 / New post」图标改叫「帖子 / Post」，点了直接弹「创建新帖子」窗口，没有中间菜单
+    if (method === 'Runtime.evaluate' && typeof params?.expression === 'string') {
+      let e = params.expression;
+      if (e.includes('["新帖子","New post"]')) e = e.replaceAll('["新帖子","New post"]', '["新帖子","New post","帖子","Post"]');
+      // 等/点中间菜单里的「帖子」：窗口已经开了就返回窗口标题（点标题不会有副作用）
+      if (e.includes('const want=["帖子","Post"]') && e.includes('return h.at(-1)||null})()')) {
+        e = e.replace('return h.at(-1)||null})()', `if(document.querySelector('[role=dialog] input[type=file][accept*=video]')){const t=[...document.querySelectorAll('[role=dialog] *')].find(x=>x.childElementCount===0&&/^(创建新帖子|Create new post)$/.test(x.textContent.trim())&&x.getClientRects().length);if(t)return t}return h.at(-1)||null})()`);
+      }
+      // 兼容 X 定时弹窗改成 12 小时制（2026-12）：多了「上午/下午」下拉框，插件 0.7.1 只按 24 小时填 5 个下拉框，小时填不进去
+      if (e.includes("const ss=[...document.querySelectorAll('[role=dialog] select')].slice(0,5);")) {
+        e = e.replace("const ss=[...document.querySelectorAll('[role=dialog] select')].slice(0,5);", "const all=[...document.querySelectorAll('[role=dialog] select')];v[4]=String(+v[4]);const ap=all.find(s=>[...s.options].some(o=>/^(am|pm)$/i.test(o.value)));if(ap){const h=+v[3];v[3]=String(h%12||12);v.push([...ap.options].find(o=>o.value.toLowerCase()===(h<12?'am':'pm')).value);}const ss=all.slice(0,ap?6:5);");
+      }
+      if (e === "[...document.querySelectorAll('[role=dialog] select')].slice(0,5).map(s=>s.value).join(',')") {
+        e = "(()=>{const all=[...document.querySelectorAll('[role=dialog] select')];const ap=all.find(s=>[...s.options].some(o=>/^(am|pm)$/i.test(o.value)));const v=all.slice(0,5).map(s=>s.value);if(ap&&v[3]!==''){const h=+v[3]%12;v[3]=String(/pm/i.test(ap.value)?h+12:h);}return v.join(',')})()";
+      }
+      if (e.includes('/Will send on/.test(e.textContent)')) e = e.replace('/Will send on/.test(e.textContent)', '/Will send on|将于/.test(e.textContent)');
+      if (e !== params.expression) params = { ...params, expression: e };
+    }
+    return origSend(target, method, params);
+  };
   globalThis.chrome = shim.chrome;
   const dir = pluginDir();
   const pub = await import(pathToFileURL(path.join(dir, 'lib/publish.js')).href);
