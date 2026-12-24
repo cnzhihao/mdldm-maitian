@@ -32,7 +32,9 @@ const logo = (p) => { const l = LOGO[p]; if (!l) return ''; return `<span class=
 const FAN_WORD = { youtube: '订阅', zsz: '注册用户', channels: '关注者', wechat: '关注者', zhihu: '关注者' };
 const safeUrl = (u) => /^https?:\/\//.test(u || '') ? esc(u) : '';
 const dayStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const daysBack = (n) => Array.from({ length: n }, (_, i) => dayStr(new Date(Date.now() - (n - 1 - i) * 864e5)));
+// 「今天」一律按北京时间算（这台 Mac 可能在别的时区，采集也按北京日期记）
+const bjDay = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+const daysBack = (n) => Array.from({ length: n }, (_, i) => bjDay(Date.now() - (n - 1 - i) * 864e5));
 if (new URLSearchParams(location.search).get('kiosk')) document.body.classList.add('kiosk');
 let O = null, F = {};
 const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
@@ -155,7 +157,8 @@ function cmpHTML(cur, prev) {
 
 // —— 粉丝 ——
 const latest = (p) => { const d = Object.keys(F[p] || {}).sort(); return d.length ? F[p][d[d.length - 1]] : null; };
-const gainN = (p, n) => { const t = dayStr(new Date()), b = dayStr(new Date(Date.now() - n * 864e5)); return F[p] && F[p][t] != null && F[p][b] != null ? F[p][t] - F[p][b] : null; };
+// 今天还没采（每天 10 点后才采）就用昨天的数往前比
+const gainN = (p, n) => { const now = Date.now(); let t = bjDay(now), b = bjDay(now - n * 864e5); if (F[p] && F[p][t] == null) { t = bjDay(now - 864e5); b = bjDay(now - (n + 1) * 864e5); } return F[p] && F[p][t] != null && F[p][b] != null ? F[p][t] - F[p][b] : null; };
 const netOn = (p, d) => { const prev = dayStr(new Date(new Date(d + 'T12:00').getTime() - 864e5)); return F[p] && F[p][d] != null && F[p][prev] != null ? F[p][d] - F[p][prev] : null; };
 const gp = (label, v) => v == null ? '' : `<span class="gpill">${label}<b class="${v < 0 ? 'neg' : ''}">${sgn(v)}</b></span>`;
 

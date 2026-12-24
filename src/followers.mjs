@@ -6,7 +6,8 @@ import { config } from './feishu.mjs';
 import { SITE } from './site.mjs';
 
 db.exec(`CREATE TABLE IF NOT EXISTS followers (day TEXT, platform TEXT, total INTEGER, gain INTEGER, loss INTEGER, source TEXT, collected_at TEXT, PRIMARY KEY (day, platform));`);
-const dayOf = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+// 按北京时间取日期：这台 Mac 可能在别的时区（曾在太平洋时间下把北京上午采的数记成前一天）
+const dayOf = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d));
 export const today = () => dayOf(Date.now());
 const get = (u) => `fetch(${JSON.stringify(u)},{credentials:'include'}).then(r=>r.json())`;
 // 视频号页面在 shadow DOM 里，按文字节点读
